@@ -27,7 +27,7 @@
 (function () {
   var d = document.documentElement;
   var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (reduce) return;                       // sem animação para quem pediu menos movimento
+  if (reduce || /[?&]enviado=1/.test(location.search)) return;  // sem intro: movimento reduzido ou volta da confirmação
   d.classList.add('intro-on', 'intro-lock'); // intro-lock = rolagem travada enquanto a intro roda
   var t1, t2;
   function leave() {                         // cortina começa a subir: libera a rolagem e revela o site
@@ -1112,6 +1112,7 @@
     var ctrl = ('AbortController' in window) ? new AbortController() : null;
     var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, 20000);
 
+    var navigating = false;
     fetch(ajaxUrl(), {
       method: 'POST',
       headers: { 'Accept': 'application/json' },
@@ -1122,27 +1123,61 @@
     .then(function (r) {
       clearTimeout(timer);
       var okFlag = r.ok && (r.data.success === true || r.data.success === 'true');
-      if (!okFlag) throw new Error(r.data && r.data.message ? r.data.message : 'Falha no envio');
-      showSuccess();
+      if (!okFlag) {
+        var e = new Error(r.data && r.data.message ? r.data.message : 'Falha no envio');
+        e.fromServer = true;
+        throw e;
+      }
+      showSuccess(true);
     })
     .catch(function (err) {
       clearTimeout(timer);
       console.error('[Uberfoto] Erro ao enviar:', err);
+      /* Falha de conexão/bloqueio do navegador (não resposta do servidor): tenta o envio comum do formulário,
+         que não depende de AJAX e funciona mesmo quando o navegador bloqueia a chamada invisível. */
+      if (!err.fromServer && err.name !== 'AbortError') {
+        navigating = true;
+        sendClassic();
+        return;
+      }
       formErr.classList.add('show');
       formErr.scrollIntoView({ behavior: 'smooth', block: 'center' });
     })
-    .then(function () { setLoading(false); });
+    .then(function () { if (!navigating) setLoading(false); });
   });
 
-  function showSuccess() {
-    $('#r-nome').textContent   = nome.value.trim();
-    $('#r-pacote').textContent = ($('input[name="Pacote escolhido"]:checked', form) || {}).getAttribute('data-summary');
-    $('#r-tel').textContent    = tel.value;
+  /* Envio comum (plano B): a página vai ao FormSubmit e ele traz a pessoa de volta com ?enviado=1 */
+  function sendClassic() {
+    var back = location.href.split(/[?#]/)[0] + '?enviado=1#pedido';
+    var next = form.querySelector('input[name="_next"]');
+    if (!next) {
+      next = document.createElement('input');
+      next.type = 'hidden'; next.name = '_next';
+      form.appendChild(next);
+    }
+    next.value = back;
+    form.submit();
+  }
+
+  function showSuccess(withData) {
+    var recap = $('.recap');
+    if (withData) {
+      $('#r-nome').textContent   = nome.value.trim();
+      $('#r-pacote').textContent = ($('input[name="Pacote escolhido"]:checked', form) || {}).getAttribute('data-summary');
+      $('#r-tel').textContent    = tel.value;
+    }
+    recap.style.display = withData ? '' : 'none';
     formWrap.style.display = 'none';
     $('.card-head').style.display = 'none';
     success.classList.add('show');
     success.focus({ preventScroll: true });
     $('#pedido').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  /* Voltou do envio comum: mostra a confirmação */
+  if (/[?&]enviado=1/.test(location.search)) {
+    showSuccess(false);
+    try { history.replaceState(null, '', location.pathname); } catch (e) {}
   }
 
   $('#novo-pedido').addEventListener('click', function () {
